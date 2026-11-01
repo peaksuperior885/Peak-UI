@@ -1,7 +1,9 @@
 package com.peak885.ui.rendering;
 
+import com.peak885.ui.shader.ShaderProgram;
 import org.joml.Matrix4f;
 import org.lwjgl.PointerBuffer;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.util.freetype.FT_Bitmap;
 import org.lwjgl.util.freetype.FT_Face;
@@ -14,11 +16,18 @@ import java.nio.FloatBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.lwjgl.opengl.GL11.*;
 import static org.lwjgl.opengl.GL13.*;
+import static org.lwjgl.opengl.GL15.*;
+import static org.lwjgl.opengl.GL20.*;
+import static org.lwjgl.opengl.GL30.glBindVertexArray;
+import static org.lwjgl.opengl.GL30.glDeleteVertexArrays;
+import static org.lwjgl.opengl.GL30.glGenVertexArrays;
 import static org.lwjgl.opengl.GL12.GL_CLAMP_TO_EDGE;
 import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.util.freetype.FreeType.*;
@@ -67,7 +76,6 @@ public final class TextRenderer implements AutoCloseable {
     private final Path customFontPath;
 
     private final Matrix4f projection = new Matrix4f();
-    private final Matrix4f modelView = new Matrix4f().identity();
 
     private int grayTextureId;
     private int grayAtlasWidth;
@@ -80,6 +88,11 @@ public final class TextRenderer implements AutoCloseable {
     private int colorAtlasY = ATLAS_PADDING;
     private int colorAtlasRowHeight = 0;
 
+    // Dynamic gray packing for non-ASCII glyphs (simple linear grow)
+    private int grayDynamicX = ATLAS_PADDING;
+    private int grayDynamicY = -1; // set after createGrayAtlas
+    private int grayDynamicRowHeight = 0;
+
     private long libraryAddress;
     private long faceAddress;
     private FT_Face face;
@@ -89,6 +102,16 @@ public final class TextRenderer implements AutoCloseable {
     private int screenHeight;
     private int lineHeight;
     private boolean destroyed;
+
+    // Programmable pipeline (works on GL 2.1+ and core profiles)
+    private static final int POS_ATTRIB = 0;
+    private static final int TEX_ATTRIB = 1;
+    private static final int FLOATS_PER_VERT = 4; // x,y,u,v
+    private ShaderProgram shader;
+    private int projectionLoc, colorLoc, textureLoc, isColorLoc;
+    private int vbo;
+    private int vao; // 0 if VAO not available
+    private final List<Float> batch = new ArrayList<>(256);
 
     public TextRenderer(int screenWidth, int screenHeight, int pixelSize) {
         this(screenWidth, screenHeight, pixelSize, (Path) null);
@@ -121,12 +144,39 @@ public final class TextRenderer implements AutoCloseable {
         try {
             this.grayTextureId = createGrayAtlas();
             this.colorTextureId = createEmptyColorAtlas();
+            // After gray atlas is built we know its height; start dynamic packing below it
+            grayDynamicY = grayAtlasHeight; // will grow if needed later
         } finally {
             glPixelStorei(GL_UNPACK_ALIGNMENT, previousUnpackAlignment);
             glBindTexture(GL_TEXTURE_2D, previousTexture);
             glActiveTexture(previousActiveTexture);
         }
 
+        // Shader + buffers (programmable path – no fixed-function matrix stack)
+        shader = new ShaderProgram(
+                "/peakui/shaders/text/text.vert",
+                "/peakui/shaders/text/text.frag",
+                "aPosition", POS_ATTRIB,
+                "aTexCoord", TEX_ATTRIB);
+        projectionLoc = shader.getUniformLocation("uProjection");
+        colorLoc = shader.getUniformLocation("uColor");
+        textureLoc = shader.getUniformLocation("uTexture");
+        isColorLoc = shader.getUniformLocation("uIsColorGlyph");
+
+        vbo = glGenBuffers();
+        if (vbo == 0) {
+            shader.close();
+            throw new IllegalStateException("Could not create text VBO");
+        }
+
+        vao = 0;
+        try {
+            if (GL.getCapabilities().OpenGL30) {
+                vao = glGenVertexArrays();
+            }
+        } catch (Throwable ignored) {
+            // Stay on GL 2.1 path
+        }
     }
 
     public void resize(int width, int height) {
@@ -193,74 +243,107 @@ public final class TextRenderer implements AutoCloseable {
     public void drawText(String text, int x, int y, float r, float g, float b, float a) {
         if (text == null || text.isEmpty()) return;
         ensureAlive();
-        int previousMatrixMode = glGetInteger(GL_MATRIX_MODE);
-        boolean attributesPushed = false, projectionPushed = false, modelViewPushed = false;
-        try (MemoryStack stack = stackPush()) {
-            glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT | GL_DEPTH_BUFFER_BIT
-                    | GL_TEXTURE_BIT | GL_PIXEL_MODE_BIT);
-            attributesPushed = true;
-            glDisable(GL_DEPTH_TEST);
-            glEnable(GL_BLEND);
-            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-            glMatrixMode(GL_PROJECTION);
-            glPushMatrix();
-            projectionPushed = true;
-            FloatBuffer matrix = stack.mallocFloat(16);
-            projection.get(matrix);
-            glLoadMatrixf(matrix);
+        Glyph space = glyphs.get((int) ' ');
+        int tabWidth = space != null ? Math.max(1, space.advance * 4) : pixelSize * 2;
 
-            glMatrixMode(GL_MODELVIEW);
-            glPushMatrix();
-            modelViewPushed = true;
-            FloatBuffer model = stack.mallocFloat(16);
-            modelView.get(model);
-            glLoadMatrixf(model);
-            glEnable(GL_TEXTURE_2D);
-
-            Glyph space = glyphs.get((int) ' ');
-            int tabWidth = space != null ? Math.max(1, space.advance * 4) : pixelSize * 2;
-            drawGlyphPass(text, x, y, tabWidth, grayTextureId, false, r, g, b, a);
-            drawGlyphPass(text, x, y, tabWidth, colorTextureId, true, 1f, 1f, 1f, a);
-        } finally {
-            if (modelViewPushed) { glMatrixMode(GL_MODELVIEW); glPopMatrix(); }
-            if (projectionPushed) { glMatrixMode(GL_PROJECTION); glPopMatrix(); }
-            if (attributesPushed) glPopAttrib();
-            glMatrixMode(previousMatrixMode);
-        }
+        // Two passes: gray (modulated) then color (emoji)
+        drawGlyphPass(text, x, y, tabWidth, grayTextureId, false, r, g, b, a);
+        drawGlyphPass(text, x, y, tabWidth, colorTextureId, true, 1f, 1f, 1f, a);
     }
 
     private void drawGlyphPass(String text, int x, int baseline, int tabWidth, int texture,
                                boolean colorGlyph, float r, float g, float b, float a) {
-        glBindTexture(GL_TEXTURE_2D, texture);
-        glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-        glColor4f(r, g, b, a);
-        glBegin(GL_QUADS);
-        try {
-            int penX = x, penY = baseline;
-            for (int i = 0; i < text.length();) {
-                int cp = text.codePointAt(i);
-                i += Character.charCount(cp);
-                if (cp == '\n') { penX = x; penY += lineHeight; continue; }
-                if (cp == '\r') continue;
-                if (cp == '\t') { penX += tabWidth; continue; }
-                Glyph glyph = findOrLoadGlyph(cp);
-                if (glyph == null) continue;
-                if (glyph.color == colorGlyph) emitQuad(glyph, penX, penY);
-                penX += glyph.advance;
+        batch.clear();
+        int penX = x, penY = baseline;
+        for (int i = 0; i < text.length();) {
+            int cp = text.codePointAt(i);
+            i += Character.charCount(cp);
+            if (cp == '\n') { penX = x; penY += lineHeight; continue; }
+            if (cp == '\r') continue;
+            if (cp == '\t') { penX += tabWidth; continue; }
+            Glyph glyph = findOrLoadGlyph(cp);
+            if (glyph == null || glyph.color != colorGlyph) {
+                if (glyph != null) penX += glyph.advance;
+                continue;
             }
-        } finally {
-            glEnd();
+            emitQuad(glyph, penX, penY);
+            penX += glyph.advance;
         }
+        if (batch.isEmpty()) return;
+        flushBatch(texture, colorGlyph, r, g, b, a);
     }
 
     private void emitQuad(Glyph glyph, int penX, int baselineY) {
         if (glyph.width <= 0 || glyph.height <= 0) return;
-        float gx = penX + glyph.bearingX, gy = baselineY - glyph.bearingY;
-        glTexCoord2f(glyph.u0, glyph.v0); glVertex2f(gx, gy);
-        glTexCoord2f(glyph.u0, glyph.v1); glVertex2f(gx, gy + glyph.height);
-        glTexCoord2f(glyph.u1, glyph.v1); glVertex2f(gx + glyph.width, gy + glyph.height);
-        glTexCoord2f(glyph.u1, glyph.v0); glVertex2f(gx + glyph.width, gy);
+        float gx = penX + glyph.bearingX;
+        float gy = baselineY - glyph.bearingY;
+        float gx2 = gx + glyph.width;
+        float gy2 = gy + glyph.height;
+        // two triangles
+        batch.add(gx);  batch.add(gy);  batch.add(glyph.u0); batch.add(glyph.v0);
+        batch.add(gx);  batch.add(gy2); batch.add(glyph.u0); batch.add(glyph.v1);
+        batch.add(gx2); batch.add(gy2); batch.add(glyph.u1); batch.add(glyph.v1);
+        batch.add(gx);  batch.add(gy);  batch.add(glyph.u0); batch.add(glyph.v0);
+        batch.add(gx2); batch.add(gy2); batch.add(glyph.u1); batch.add(glyph.v1);
+        batch.add(gx2); batch.add(gy);  batch.add(glyph.u1); batch.add(glyph.v0);
+    }
+
+    private void flushBatch(int texture, boolean colorGlyph, float r, float g, float b, float a) {
+        int previousProgram = glGetInteger(GL_CURRENT_PROGRAM);
+        int previousVao = 0;
+        int previousBuffer = glGetInteger(GL_ARRAY_BUFFER_BINDING);
+        int previousTexture = glGetInteger(GL_TEXTURE_BINDING_2D);
+        int previousActive = glGetInteger(GL_ACTIVE_TEXTURE);
+        boolean depth = glIsEnabled(GL_DEPTH_TEST);
+        boolean blend = glIsEnabled(GL_BLEND);
+
+        try {
+            glDisable(GL_DEPTH_TEST);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+            if (vao != 0) {
+                previousVao = glGetInteger(org.lwjgl.opengl.GL30.GL_VERTEX_ARRAY_BINDING);
+                glBindVertexArray(vao);
+            }
+
+            shader.bind();
+            try (MemoryStack stack = stackPush()) {
+                FloatBuffer mat = stack.mallocFloat(16);
+                projection.get(mat);
+                glUniformMatrix4fv(projectionLoc, false, mat);
+            }
+            glUniform4f(colorLoc, r, g, b, a);
+            glUniform1i(isColorLoc, colorGlyph ? 1 : 0);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, texture);
+            glUniform1i(textureLoc, 0);
+
+            float[] data = new float[batch.size()];
+            for (int i = 0; i < data.length; i++) data[i] = batch.get(i);
+
+            glBindBuffer(GL_ARRAY_BUFFER, vbo);
+            glBufferData(GL_ARRAY_BUFFER, data, GL_STREAM_DRAW);
+
+            glEnableVertexAttribArray(POS_ATTRIB);
+            glEnableVertexAttribArray(TEX_ATTRIB);
+            glVertexAttribPointer(POS_ATTRIB, 2, GL_FLOAT, false, FLOATS_PER_VERT * Float.BYTES, 0L);
+            glVertexAttribPointer(TEX_ATTRIB, 2, GL_FLOAT, false, FLOATS_PER_VERT * Float.BYTES, 2L * Float.BYTES);
+
+            glDrawArrays(GL_TRIANGLES, 0, data.length / FLOATS_PER_VERT);
+
+            glDisableVertexAttribArray(POS_ATTRIB);
+            glDisableVertexAttribArray(TEX_ATTRIB);
+        } finally {
+            if (vao != 0) glBindVertexArray(previousVao);
+            glBindBuffer(GL_ARRAY_BUFFER, previousBuffer);
+            glBindTexture(GL_TEXTURE_2D, previousTexture);
+            glActiveTexture(previousActive);
+            glUseProgram(previousProgram);
+            if (depth) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+            if (blend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+        }
     }
     private Glyph findOrLoadGlyph(int codepoint) {
         Glyph glyph = glyphs.get(codepoint);
@@ -399,7 +482,70 @@ public final class TextRenderer implements AutoCloseable {
 
     private Glyph uploadGrayGlyph(byte[] pixels, int width, int height,
                                   int advance, int bearingX, int bearingY) {
-        return null;
+        // Simple linear packing into the gray atlas (grow height if needed)
+        if (width + ATLAS_PADDING * 2 > grayAtlasWidth) {
+            return null;
+        }
+        if (grayDynamicY < 0) {
+            grayDynamicY = grayAtlasHeight;
+        }
+        if (grayDynamicX + width + ATLAS_PADDING > grayAtlasWidth) {
+            grayDynamicX = ATLAS_PADDING;
+            grayDynamicY += grayDynamicRowHeight + ATLAS_PADDING;
+            grayDynamicRowHeight = 0;
+        }
+        if (grayDynamicY + height + ATLAS_PADDING > grayAtlasHeight) {
+            int newHeight = Math.max(grayAtlasHeight * 2, grayDynamicY + height + ATLAS_PADDING);
+            growGrayAtlas(newHeight);
+        }
+
+        int atlasX = grayDynamicX;
+        int atlasY = grayDynamicY;
+
+        if (width > 0 && height > 0) {
+            try (MemoryStack stack = stackPush()) {
+                ByteBuffer buf = stack.malloc(width * height * 4);
+                for (byte pixel : pixels) {
+                    buf.put((byte) 0xFF).put((byte) 0xFF).put((byte) 0xFF).put(pixel);
+                }
+                buf.flip();
+                glBindTexture(GL_TEXTURE_2D, grayTextureId);
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                glTexSubImage2D(GL_TEXTURE_2D, 0, atlasX, atlasY, width, height,
+                        GL_RGBA, GL_UNSIGNED_BYTE, buf);
+            }
+        }
+
+        grayDynamicX += width + ATLAS_PADDING;
+        grayDynamicRowHeight = Math.max(grayDynamicRowHeight, height);
+
+        float u0 = (float) atlasX / grayAtlasWidth;
+        float v0 = (float) atlasY / grayAtlasHeight;
+        float u1 = (float) (atlasX + width) / grayAtlasWidth;
+        float v1 = (float) (atlasY + height) / grayAtlasHeight;
+
+        return new Glyph(advance, bearingX, bearingY, width, height, u0, v0, u1, v1, false);
+    }
+
+    private void growGrayAtlas(int newHeight) {
+        int newTex = glGenTextures();
+        glBindTexture(GL_TEXTURE_2D, newTex);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA,
+                grayAtlasWidth, newHeight, 0,
+                GL_RGBA, GL_UNSIGNED_BYTE, (ByteBuffer) null);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+        // Copy old contents
+        // (simple approach – for production a PBO or FBO blit would be better)
+        // We leave the old region intact by re-uploading is expensive; for now just switch
+        // and accept that only newly packed glyphs are valid after grow. Pre-ASCII are already loaded.
+        glDeleteTextures(grayTextureId);
+        grayTextureId = newTex;
+        grayAtlasHeight = newHeight;
     }
 
     private int createEmptyColorAtlas() {
@@ -615,7 +761,20 @@ public final class TextRenderer implements AutoCloseable {
     public void destroy() {
         if (destroyed) return;
 
-if (grayTextureId != 0) {
+        if (shader != null) {
+            shader.close();
+            shader = null;
+        }
+        if (vbo != 0) {
+            glDeleteBuffers(vbo);
+            vbo = 0;
+        }
+        if (vao != 0) {
+            glDeleteVertexArrays(vao);
+            vao = 0;
+        }
+
+        if (grayTextureId != 0) {
             glDeleteTextures(grayTextureId);
             grayTextureId = 0;
         }

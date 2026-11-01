@@ -6,9 +6,14 @@ import org.lwjgl.system.MemoryStack;
 
 import java.nio.FloatBuffer;
 
+import org.lwjgl.opengl.GL;
+
 import static org.lwjgl.opengl.GL11.*;
 import static org.lwjgl.opengl.GL15.*;
 import static org.lwjgl.opengl.GL20.*;
+import static org.lwjgl.opengl.GL30.glBindVertexArray;
+import static org.lwjgl.opengl.GL30.glDeleteVertexArrays;
+import static org.lwjgl.opengl.GL30.glGenVertexArrays;
 import static org.lwjgl.system.MemoryStack.stackPush;
 
 public final class BoxRenderer implements AutoCloseable {
@@ -22,6 +27,7 @@ public final class BoxRenderer implements AutoCloseable {
     private final int boxSizeLocation, radiusLocation, borderWidthLocation, softnessLocation;
     private final int rippleCenterLocation, rippleRadiusLocation, rippleOpacityLocation;
     private final int vbo;
+    private final int vao; // 0 when VAOs are unavailable (GL < 3.0)
     private final Matrix4f projection = new Matrix4f();
     private final float[] vertices = new float[VERTEX_COUNT * FLOATS_PER_VERTEX];
     private int width, height;
@@ -51,6 +57,15 @@ public final class BoxRenderer implements AutoCloseable {
             shader.close();
             throw new IllegalStateException("Could not create box VBO");
         }
+        int tmpVao = 0;
+        try {
+            if (GL.getCapabilities().OpenGL30) {
+                tmpVao = glGenVertexArrays();
+            }
+        } catch (Throwable ignored) {
+            // GL 2.1 path
+        }
+        vao = tmpVao;
         updateProjection();
     }
 
@@ -77,6 +92,9 @@ public final class BoxRenderer implements AutoCloseable {
             glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
             glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
                     GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            if (vao != 0) {
+                glBindVertexArray(vao);
+            }
             shader.bind();
             try (MemoryStack stack = stackPush()) {
                 FloatBuffer matrix = stack.mallocFloat(16);
@@ -205,6 +223,9 @@ public final class BoxRenderer implements AutoCloseable {
     public void close() {
         if (closed) return;
         end();
+        if (vao != 0) {
+            glDeleteVertexArrays(vao);
+        }
         glDeleteBuffers(vbo);
         shader.close();
         closed = true;
@@ -213,6 +234,7 @@ public final class BoxRenderer implements AutoCloseable {
     private static final class GlState {
         final int program = glGetInteger(GL_CURRENT_PROGRAM);
         final int arrayBuffer = glGetInteger(GL_ARRAY_BUFFER_BINDING);
+        final int vertexArray;
         final boolean depth = glIsEnabled(GL_DEPTH_TEST);
         final boolean blend = glIsEnabled(GL_BLEND);
         final int srcRgb = glGetInteger(GL_BLEND_SRC_RGB), dstRgb = glGetInteger(GL_BLEND_DST_RGB);
@@ -221,10 +243,27 @@ public final class BoxRenderer implements AutoCloseable {
         final AttributeState position = new AttributeState(POSITION_ATTRIBUTE);
         final AttributeState local = new AttributeState(LOCAL_ATTRIBUTE);
 
+        GlState() {
+            int vaoBinding = 0;
+            try {
+                if (GL.getCapabilities().OpenGL30) {
+                    vaoBinding = glGetInteger(org.lwjgl.opengl.GL30.GL_VERTEX_ARRAY_BINDING);
+                }
+            } catch (Throwable ignored) {
+            }
+            vertexArray = vaoBinding;
+        }
+
         void restore() {
             position.restore();
             local.restore();
             glBindBuffer(GL_ARRAY_BUFFER, arrayBuffer);
+            try {
+                if (GL.getCapabilities().OpenGL30) {
+                    glBindVertexArray(vertexArray);
+                }
+            } catch (Throwable ignored) {
+            }
             glUseProgram(program);
             glBlendEquationSeparate(eqRgb, eqAlpha);
             glBlendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha);

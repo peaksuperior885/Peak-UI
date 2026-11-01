@@ -1,6 +1,6 @@
 # Peak UI
 
-A small **immediate-mode UI** toolkit for [LWJGL](https://www.lwjgl.org/) (OpenGL 2.1+).
+A small **immediate-mode UI** toolkit for [LWJGL](https://www.lwjgl.org/) (OpenGL 2.1 / GLSL 1.20 and newer, including core profiles).
 
 Extracted from a Compose Multiplatform–inspired experiment: rounded boxes with SDF + material ripples, FreeType text (including color emoji), scissor clipping, hover/press interaction, and layered drawing — without pulling in a full retained UI framework.
 
@@ -23,12 +23,13 @@ You keep ownership of the GLFW window and the game/render loop. Peak UI only dra
 
 - Java 17+
 - LWJGL 3.3.x with modules: `lwjgl`, `lwjgl-opengl`, `lwjgl-freetype`
-- An existing OpenGL context (legacy 2.1 matrix stack is used for projection)
+- An existing OpenGL context. Works with **OpenGL 2.1 (GLSL 1.20)** and higher, including core profiles (3.2+ / GLSL 1.50 / 3.30).  
+  The library automatically selects the highest supported GLSL version and uses VAOs when available. No fixed-function pipeline is required.
 
 ## Dependency
 
 ```gradle
-implementation 'com.peak885:peak-ui:0.1.1'
+implementation 'com.peak885:peak-ui:0.1.2'
 
 // You must also pull LWJGL natives for your platform, e.g.:
 def lwjglNatives = "natives-windows" // or natives-linux, natives-macos, …
@@ -38,6 +39,8 @@ runtimeOnly "org.lwjgl:lwjgl-freetype:$lwjglVersion:$lwjglNatives"
 ```
 
 Or copy the `src/` tree into your project.
+
+Versions (project, LWJGL, JOML, …) live in `gradle.properties` so they are not hardcoded in multiple places.
 
 ## Quick embed
 
