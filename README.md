@@ -29,7 +29,7 @@ You keep ownership of the GLFW window and the game/render loop. Peak UI only dra
 ## Dependency
 
 ```gradle
-implementation 'com.peak885:peak-ui:0.1.2'
+implementation 'com.peak885:peak-ui:0.1.3'
 
 // You must also pull LWJGL natives for your platform, e.g.:
 def lwjglNatives = "natives-windows" // or natives-linux, natives-macos, …
