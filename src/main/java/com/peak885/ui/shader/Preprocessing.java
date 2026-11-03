@@ -4,11 +4,7 @@ import org.anarres.cpp.CppReader;
 import org.anarres.cpp.LexerSource;
 import org.anarres.cpp.Preprocessor;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.StringReader;
+import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Arrays;

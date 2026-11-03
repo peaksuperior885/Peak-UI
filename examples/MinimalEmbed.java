@@ -30,16 +30,31 @@ public final class MinimalEmbed {
     private int segment = 0;
     private float loadProgress = 0.35f;
 
+    private final String[] modNames = {
+            "BlendIn", "Cranvil", "ForgeOculus", "GREGLer", "Jfuscator", "LODLer",
+            "Peeckle", "Speakers", "ViggleTube", "NeoConnector", "Mixy/Voxy", "Peakler"
+    };
+    private float floatX = 560, floatY = 400;
+
     /** Call once after GL.createCapabilities(). */
     public void init(long window) {
         glfwSetMouseButtonCallback(window, (w, button, action, mods) -> {
-            if (button != GLFW_MOUSE_BUTTON_1) return;
-            if (action == GLFW_PRESS) {
-                ui.mouseDown = true;
-                ui.mousePressed = true;
-            } else if (action == GLFW_RELEASE) {
-                ui.mouseDown = false;
-                ui.mouseReleased = true;
+            if (button == GLFW_MOUSE_BUTTON_1) {
+                if (action == GLFW_PRESS) {
+                    ui.mouseDown = true;
+                    ui.mousePressed = true;
+                } else if (action == GLFW_RELEASE) {
+                    ui.mouseDown = false;
+                    ui.mouseReleased = true;
+                }
+            } else if (button == GLFW_MOUSE_BUTTON_2) {
+                if (action == GLFW_PRESS) {
+                    ui.rightMouseDown = true;
+                    ui.rightMousePressed = true;
+                } else if (action == GLFW_RELEASE) {
+                    ui.rightMouseDown = false;
+                    ui.rightMouseReleased = true;
+                }
             }
         });
         glfwSetScrollCallback(window, (w, x, y) -> ui.scrollY += (float) y);
@@ -51,8 +66,15 @@ public final class MinimalEmbed {
                 ui.backspaces++;
             } else if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
                 ui.escapePressed = true;
+            } else if (key == GLFW_KEY_TAB && action == GLFW_PRESS) {
+                ui.tabPressed = true;
+            } else if (key == GLFW_KEY_ENTER && action == GLFW_PRESS) {
+                ui.enterPressed = true;
+            } else if (key == GLFW_KEY_LEFT_SHIFT || key == GLFW_KEY_RIGHT_SHIFT) {
+                ui.shiftDown = action != GLFW_RELEASE;
             }
         });
+        // Right-click anywhere on the canvas to try the context menu demo below.
     }
 
     public void frame(int fbW, int fbH, float mouseX, float mouseY, double timeSeconds) {
@@ -228,6 +250,32 @@ public final class MinimalEmbed {
         }
 
         ui.glowOrb(rx + 340, ry + 200, 48f, Theme.PRIMARY.alpha(0.12f));
+
+        // --- new: scrollable list, reorderable mod list, draggable panel, context menu ---
+        Ui.ScrollResult scroll = ui.beginScroll("mod-list", rx, ry + 320, 320, 140, 320, modNames.length * 32);
+        Ui.VirtualRange vr = ui.virtualRange(scroll.offsetY, 140, 32, modNames.length);
+        for (int i = vr.firstIndex; i < vr.lastIndexExclusive; i++) {
+            float rowY = ry + 320 + i * 32 - scroll.offsetY;
+            ui.listItem("mod-row-" + i, rx, rowY, 320, 30, modNames[i], null);
+        }
+        ui.endScroll();
+
+        Ui.PanelDragResult drag = ui.draggablePanel("float-panel", floatX, floatY, floatX, floatY, 160, 28);
+        floatX = drag.x;
+        floatY = drag.y;
+        ui.card(floatX, floatY, 160, 90, 12f, 6f, Theme.SURFACE_CONTAINER_HIGH);
+        ui.panelTitleBar("float-panel", floatX, floatY, 160, 28, "Drag me", false);
+
+        if (ui.rightMousePressed) {
+            ui.openContextMenu("demo-ctx", ui.mouseX, ui.mouseY);
+        }
+        Ui.MenuItem[] menu = {
+                new Ui.MenuItem("Rename"),
+                new Ui.MenuItem("Disable"),
+                Ui.MenuItem.separator(),
+                new Ui.MenuItem("Move to", new Ui.MenuItem[]{new Ui.MenuItem("Top"), new Ui.MenuItem("Bottom")}),
+        };
+        ui.contextMenu("demo-ctx", menu);
 
         ui.flush();
         ui.endFrame();

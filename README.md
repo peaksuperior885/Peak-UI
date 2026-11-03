@@ -116,15 +116,67 @@ Mouse position must be in **framebuffer pixels** (scale by `fbSize / windowSize`
 | `Ui.progressBar / progressIndeterminate` | Determinate & looping progress |
 | `Ui.fab / iconButton / listItem / badge / tooltip` | FAB, icon btn, list row, badge, tooltip |
 | `Ui.statusPill / accentRail / glowOrb` | Custom Peak UI flourishes |
+| `Ui.proximityPrompt` | Game-style floating `[E] Action` prompts with fade/scale |
+| `Ui.custom` / `Ui.CustomDraw` / `Ui.DrawContext` | Plug-in your own components & renderers without forking |
 | `Box` | Mutable rounded rect + ripple state |
 | `Rgba` | Immutable 0..1 color (`hex`, `mix`, `alpha`) |
 | `Theme` | Material 3 dark palette |
-| `BoxRenderer` / `TextRenderer` | Low-level draw (used internally) |
+| `BoxRenderer` / `TextRenderer` | Low-level draw (used internally; also available via DrawContext) |
 | `animation.Easing` | Functional curves + CSS/Material presets (`cubicBezier`, …) |
 | `animation.Tween` | Duration-based from→to animation |
 | `animation.Spring` | Physics spring toward a target |
 | `animation.Animation` | Interface for custom drivers |
 | `animation.AnimationDriver` | Id-keyed registry; call `update(ui.dt)` each frame |
+
+### Custom components & renderers (no library fork)
+
+Most “components” are just methods that call `rect` / `text` / `surface`. You can do the same in your game project without touching Peak UI:
+
+```java
+// In your codebase — not inside peak-ui
+void myFancyCard(Ui ui, float x, float y, float w, float h, String title) {
+    ui.card(x, y, w, h, 16f, 6f, Theme.SURFACE_CONTAINER);
+    ui.text(Ui.Font.TITLE, title, x + 20, y + 36, Theme.ON_SURFACE);
+}
+```
+
+When you need **raw OpenGL** (custom shaders, icon atlases, mesh overlays, post-FX):
+
+```java
+ui.setLayer(20); // draw on top of standard widgets
+ui.custom(ctx -> {
+    // Scissor already applied. Box/text for this layer are already flushed.
+    // Bind your own shader / VAO and draw.
+    myIconAtlas.draw(iconId, screenX, screenY);
+    // Or use Peak text without re-batching:
+    ctx.drawText(Ui.Font.LABEL, "HP", 40, 40, Theme.ON_SURFACE);
+});
+```
+
+`CustomDraw` runs per layer after boxes and text, so your GL state is not fighting the built-in batchers. `DrawContext` exposes `boxRenderer()`, `drawText`, sizes, and the active clip.
+
+### Proximity prompts (game interaction)
+
+For “Press E to open” style prompts near world objects:
+
+```java
+// Each frame, after projecting the interactable to screen space:
+float dist = player.distanceTo(door);
+float visibility = dist < 3.5f ? 1f - (dist / 3.5f) : 0f; // or hard gate + fade
+
+// screenX/Y = worldToScreen(door.pos) in framebuffer pixels
+Ui.Interaction prompt = ui.proximityPrompt(
+        "door-" + door.id,
+        screenX, screenY - 40,   // float slightly above the object
+        "E", "Open door",
+        visibility);
+
+if (prompt.clicked || (visibility > 0.5f && keyEPressed)) {
+    door.open();
+}
+```
+
+The prompt is a glass pill with a primary-colored key badge, soft shadow, gentle bob, and smooth fade/scale driven by `Ui.anim`. Call it only when the object is relevant; `visibility` of 0 fades it out cleanly.
 
 ### Tabs
 
