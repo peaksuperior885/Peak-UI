@@ -1,25 +1,22 @@
 package com.peak885.ui.shader;
 
-import org.anarres.cpp.CppReader;
-import org.anarres.cpp.LexerSource;
-import org.anarres.cpp.Preprocessor;
-
-import java.io.*;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.stream.Collectors;
 
-
 public class Preprocessing {
 
     public static String preprocess(String resourcePath) {
-                try {
+        try {
             String source = readResource(resourcePath);
 
             String version = "";
-
             String[] lines = source.split("\n", -1);
 
             if (lines.length > 0 && lines[0].trim().startsWith("#version")) {
@@ -34,26 +31,10 @@ public class Preprocessing {
             Deque<String> includeStack = new ArrayDeque<>();
             includeStack.push(resourcePath);
 
+            // Fully resolve #include directives using pure Java
             source = resolveIncludes(source, resourcePath, includeStack);
 
-            Preprocessor cpp = new Preprocessor();
-
-            cpp.addInput(new LexerSource(
-                    new StringReader(source),
-                    true
-            ));
-
-            String processed;
-
-            try (CppReader reader = new CppReader(cpp);
-                 BufferedReader bufferedReader = new BufferedReader(reader)) {
-
-                processed = bufferedReader
-                        .lines()
-                        .collect(Collectors.joining("\n"));
-            }
-
-            return version + processed;
+            return version + source;
 
         } catch (Exception e) {
             throw new RuntimeException(
@@ -69,7 +50,6 @@ public class Preprocessing {
             Deque<String> includeStack
     ) {
         StringBuilder result = new StringBuilder();
-
         String[] lines = source.split("\n", -1);
 
         for (String line : lines) {
@@ -122,7 +102,6 @@ public class Preprocessing {
                 result.append(
                         resolveShaderResource(resolvedPath, includeStack)
                 );
-
                 result.append('\n');
 
             } else {

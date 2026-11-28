@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.peak885'
-version = project.findProperty('version') ?: '0.1.4'
+version = project.findProperty('version') ?: '0.1.5'
 
 repositories {
     mavenCentral()
@@ -21,16 +21,12 @@ java {
 
 def lwjglVersion = project.findProperty('lwjglVersion') ?: '3.3.4'
 def jomlVersion = project.findProperty('jomlVersion') ?: '1.10.8'
-def jcppVersion = project.findProperty('jcppVersion') ?: '1.4.14'
 
 dependencies {
     api "org.joml:joml:${jomlVersion}"
 
-    implementation "org.anarres:jcpp:${jcppVersion}"
-
     api "org.lwjgl:lwjgl:${lwjglVersion}"
     api "org.lwjgl:lwjgl-opengl:${lwjglVersion}"
-    api "org.lwjgl:lwjgl-freetype:${lwjglVersion}"
 
     compileOnly "org.lwjgl:lwjgl-glfw:${lwjglVersion}"
 }

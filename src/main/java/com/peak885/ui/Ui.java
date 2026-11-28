@@ -6,6 +6,7 @@ import com.peak885.ui.rendering.*;
 import java.util.*;
 
 import static org.lwjgl.opengl.GL11.*;
+import static org.lwjgl.opengl.GL30.*;
 
 public final class Ui implements AutoCloseable {
 
@@ -777,6 +778,21 @@ public final class Ui implements AutoCloseable {
         public boolean resizing;
     }
 
+    /**
+     * Pushes a clipping rectangle onto the clip stack and returns an AutoCloseable
+     * that automatically pops it when exiting a try-with-resources block.
+     *
+     * @param x left coordinate
+     * @param y top coordinate
+     * @param w width
+     * @param h height
+     * @return an AutoCloseable resource for managing the clip scope
+     */
+    public AutoCloseable scopedClip(float x, float y, float w, float h) {
+        pushClip(x, y, w, h);
+        return this::popClip;
+    }
+
     public ResizeResult resizablePanel(String id, float x, float y, float width, float height,
                                        float minW, float minH, float maxW, float maxH) {
         return panels.resizablePanel(id, x, y, width, height, minW, minH, maxW, maxH);
@@ -793,6 +809,9 @@ public final class Ui implements AutoCloseable {
     }
 
     public void flush() {
+        // Query and save the host application's currently active VAO
+        int previousVao = glGetInteger(0x85B5); // 0x85B5 is GL_VERTEX_ARRAY_BINDING
+
         for (int l = 0; l <= maxLayer; l++) {
             boxRenderer.begin();
             appliedValid = false;
@@ -826,6 +845,8 @@ public final class Ui implements AutoCloseable {
             }
             applyClip(null);
         }
+
+        glBindVertexArray(previousVao);
     }
 
     private void applyClip(int[] clip) {
