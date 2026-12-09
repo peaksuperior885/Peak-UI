@@ -17,13 +17,13 @@ public final class Navigation {
     }
 
     public Ui.TabsResult tabs(String id, float x, float y, float width, float height,
-                           String[] labels, int selected) {
+                              String[] labels, int selected) {
         return tabs(id, x, y, width, height, labels, selected,
                 Theme.PRIMARY, Theme.ON_SURFACE, Theme.ON_SURFACE_VARIANT);
     }
     public Ui.TabsResult tabs(String id, float x, float y, float width, float height,
-                           String[] labels, int selected,
-                           Rgba indicatorColor, Rgba selectedLabel, Rgba unselectedLabel) {
+                              String[] labels, int selected,
+                              Rgba indicatorColor, Rgba selectedLabel, Rgba unselectedLabel) {
         Ui.TabsResult result = new Ui.TabsResult();
         if (labels == null || labels.length == 0) {
             result.selected = 0;
@@ -79,7 +79,7 @@ public final class Navigation {
         return result;
     }
     public Ui.DropdownResult dropdown(String id, float x, float y, float w, float h,
-                                   String[] options, int selected) {
+                                      String[] options, int selected) {
         Ui.DropdownResult result = new Ui.DropdownResult();
         if (options == null || options.length == 0) {
             result.selected = 0;
@@ -137,7 +137,7 @@ public final class Navigation {
     }
 
     public Ui.TabsResult tabsAuto(String id, float x, float y, float maxWidth, float height,
-                               String[] labels, int selected) {
+                                  String[] labels, int selected) {
         Ui.TabsResult result = new Ui.TabsResult();
         if (labels == null || labels.length == 0) {
             result.selected = 0;
@@ -199,6 +199,178 @@ public final class Navigation {
 
         result.indicatorX = indX;
         result.indicatorW = indW;
+        return result;
+    }
+
+    /**
+     * Label-sized tab row like {@link #tabsAuto}, but with two additions aimed at tab counts
+     * that don't fit the available width: tabs that overflow scroll horizontally (drag, wheel,
+     * or the scrollbar rendered by {@code Ui.beginScroll}/{@code endScroll}), and an optional
+     * per-tab close "x" affordance reported back via {@link Ui.TabsResult#closedIndex}.
+     */
+    public Ui.TabsResult scrollableTabs(String id, float x, float y, float width, float height,
+                                        String[] labels, int selected, boolean closable) {
+        Ui.TabsResult result = new Ui.TabsResult();
+        if (labels == null || labels.length == 0) {
+            result.selected = 0;
+            return result;
+        }
+        int n = labels.length;
+        int sel = Math.floorMod(selected, n);
+        float hPad = 16f;
+        float gap = 4f;
+        float closeSize = 16f;
+        float closeGap = 8f;
+        float closeReserve = closable ? closeSize + closeGap : 0f;
+
+        float[] widths = new float[n];
+        float total = 0f;
+        for (int i = 0; i < n; i++) {
+            widths[i] = ui.textWidth(Ui.Font.BODY, labels[i]) + 2f * hPad + closeReserve;
+            total += widths[i];
+            if (i > 0) total += gap;
+        }
+
+        boolean scrolling = total > width;
+        float contentW = Math.max(width, total);
+        Ui.ScrollResult sr = scrolling
+                ? ui.beginScroll(id + "#strip", x, y, width, height, contentW, height)
+                : null;
+        float baseX = x - (sr != null ? sr.offsetX : 0f);
+
+        ui.rect(baseX, y + height - 1f, contentW, 1f, Theme.OUTLINE_VARIANT.alpha(0.45f), 0f);
+
+        float cursor = baseX;
+        float[] lefts = new float[n];
+        int clicked = -1;
+        int closedIndex = -1;
+        for (int i = 0; i < n; i++) {
+            lefts[i] = cursor;
+            float tw = widths[i];
+            String tabId = id + "#tab" + i;
+            Ui.Interaction in = ui.interact(tabId, cursor, y, tw, height);
+            float hover = ui.anim(tabId + "#hover", in.hovered ? 1f : 0f, 22f);
+            if (hover > 0.01f || in.pressed) {
+                float amount = 0.08f * hover + (in.pressed ? 0.05f : 0f);
+                ui.rect(cursor, y, tw, height, Theme.ON_SURFACE.alpha(amount), 8f);
+            }
+            boolean isSel = (i == sel);
+            Rgba labelColor = isSel
+                    ? Theme.PRIMARY
+                    : Theme.ON_SURFACE_VARIANT.mix(Theme.PRIMARY, hover * 0.35f);
+            float labelMaxW = tw - 2f * hPad - closeReserve;
+            String label = ui.fit(Ui.Font.BODY, labels[i], Math.max(0, (int) labelMaxW));
+            float labelCx = cursor + hPad + labelMaxW * 0.5f;
+            ui.textCentered(Ui.Font.BODY, label, labelCx, y + height * 0.5f, labelColor);
+
+            if (closable) {
+                float cx0 = cursor + tw - closeSize - closeGap * 0.5f;
+                float cy0 = y + (height - closeSize) * 0.5f;
+                String closeId = tabId + "#close";
+                // Declared after the tab body's interact() above, so a click that lands on the
+                // close glyph claims the press (and thus .clicked) instead of the tab underneath.
+                Ui.Interaction closeIn = ui.interact(closeId, cx0, cy0, closeSize, closeSize);
+                float closeHover = ui.anim(closeId + "#hover", closeIn.hovered ? 1f : 0f, 24f);
+                if (closeHover > 0.01f) {
+                    ui.rect(cx0, cy0, closeSize, closeSize,
+                            Theme.ON_SURFACE.alpha(0.16f * closeHover), closeSize * 0.5f);
+                }
+                ui.textCentered(Ui.Font.LABEL, "\u00D7", cx0 + closeSize * 0.5f, cy0 + closeSize * 0.5f,
+                        Theme.ON_SURFACE_VARIANT.mix(Theme.ON_SURFACE, closeHover));
+                if (closeIn.clicked) {
+                    closedIndex = i;
+                }
+            }
+
+            if (in.clicked) {
+                clicked = i;
+            }
+            cursor += tw + gap;
+        }
+
+        if (clicked >= 0 && clicked != sel) {
+            sel = clicked;
+            result.changed = true;
+        }
+        result.selected = sel;
+        result.closedIndex = closedIndex;
+
+        float targetX = lefts[sel];
+        float targetW = widths[sel];
+        float indX = ui.anim(id + "#indX", targetX, 18f);
+        float indW = ui.anim(id + "#indW", targetW, 18f);
+        float inset = 6f;
+        ui.rect(indX + inset, y + height - 3f, Math.max(0f, indW - 2f * inset), 3f,
+                Theme.PRIMARY, 1.5f);
+        result.indicatorX = indX;
+        result.indicatorW = indW;
+
+        if (scrolling) {
+            ui.endScroll();
+        }
+        return result;
+    }
+
+    /**
+     * A vertical tab rail (Material "NavigationRail" style): fixed-width column, one row per
+     * label, animated indicator bar on the leading edge of the selected row instead of an
+     * underline.
+     */
+    public Ui.TabsResult verticalTabs(String id, float x, float y, float width, float rowHeight,
+                                      String[] labels, int selected) {
+        Ui.TabsResult result = new Ui.TabsResult();
+        if (labels == null || labels.length == 0) {
+            result.selected = 0;
+            return result;
+        }
+        int n = labels.length;
+        int sel = Math.floorMod(selected, n);
+        float indicatorW = 3f;
+
+        ui.rect(x + width - 1f, y, 1f, rowHeight * n, Theme.OUTLINE_VARIANT.alpha(0.45f), 0f);
+
+        int clicked = -1;
+        for (int i = 0; i < n; i++) {
+            float ty = y + i * rowHeight;
+            String tabId = id + "#tab" + i;
+            Ui.Interaction in = ui.interact(tabId, x, ty, width, rowHeight);
+            float hover = ui.anim(tabId + "#hover", in.hovered ? 1f : 0f, 22f);
+
+            boolean isSel = (i == sel);
+            if (isSel) {
+                ui.rect(x, ty + 4f, width - 2f, rowHeight - 8f,
+                        Theme.SECONDARY_CONTAINER, 10f);
+            } else if (hover > 0.01f || in.pressed) {
+                float amount = 0.08f * hover + (in.pressed ? 0.05f : 0f);
+                ui.rect(x, ty + 4f, width - 2f, rowHeight - 8f,
+                        Theme.ON_SURFACE.alpha(amount), 10f);
+            }
+
+            Rgba labelColor = isSel
+                    ? Theme.ON_SECONDARY_CONTAINER
+                    : Theme.ON_SURFACE_VARIANT.mix(Theme.ON_SURFACE, hover * 0.35f);
+            String label = ui.fit(Ui.Font.BODY, labels[i], Math.max(0, (int) width - 20));
+            ui.textCentered(Ui.Font.BODY, label, x + width * 0.5f, ty + rowHeight * 0.5f, labelColor);
+
+            if (in.clicked) {
+                clicked = i;
+            }
+        }
+
+        if (clicked >= 0 && clicked != sel) {
+            sel = clicked;
+            result.changed = true;
+        }
+        result.selected = sel;
+
+        float targetY = y + sel * rowHeight;
+        float indY = ui.anim(id + "#indY", targetY, 18f);
+        float inset = Math.min(10f, rowHeight * 0.18f);
+        ui.rect(x, indY + inset, indicatorW, Math.max(0f, rowHeight - 2f * inset),
+                Theme.PRIMARY, indicatorW * 0.5f);
+
+        result.indicatorX = x;
+        result.indicatorW = indicatorW;
         return result;
     }
 }
