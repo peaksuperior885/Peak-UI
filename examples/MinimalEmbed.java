@@ -8,10 +8,15 @@ import com.peak885.ui.animation.Easing;
 import com.peak885.ui.animation.Spring;
 import com.peak885.ui.animation.Tween;
 
+import java.io.File;
+import java.net.URL;
+
 import static org.lwjgl.glfw.GLFW.*;
 import static org.lwjgl.opengl.GL11.*;
 
 public final class MinimalEmbed {
+
+    private static final String DEMO_SVG_ID = "demo-icon";
 
     private final Ui ui = new Ui(1280, 720);
     private final AnimationDriver anims = new AnimationDriver();
@@ -75,6 +80,12 @@ public final class MinimalEmbed {
             }
         });
         // Right-click anywhere on the canvas to try the context menu demo below.
+
+        // Load your SVG once during init (or use ui.loadSvgFile / ui.loadSvgUrl)
+        ui.loadSvg(DEMO_SVG_ID, "svg/icon.svg");
+        // Example alternatives:
+        // ui.loadSvgFile(DEMO_SVG_ID, new File("assets/icon.svg"));
+        // ui.loadSvgUrl(DEMO_SVG_ID, new URL("https://example.com/icon.svg"));
     }
 
     public void frame(int fbW, int fbH, float mouseX, float mouseY, double timeSeconds) {
@@ -89,6 +100,13 @@ public final class MinimalEmbed {
         ui.text(Ui.Font.HEADLINE, "Peak UI", 32, 44, Theme.ON_SURFACE);
         ui.text(Ui.Font.BODY, "Compose-style components · glass & soft edges",
                 32, 72, Theme.ON_SURFACE_VARIANT);
+
+        // Draw SVG (untinted with svg(id, x, y, w, h), or tinted/clipped with the 7-arg overload)
+        if (ui.isSvgLoaded(DEMO_SVG_ID)) {
+            float svgSize = 40f;
+            float svgW = svgSize * Math.max(0.25f, ui.svgAspectRatio(DEMO_SVG_ID));
+            ui.svg(DEMO_SVG_ID, 420f, 36f, svgW, svgSize, Rgba.WHITE, 8f);
+        }
 
         float by = 100;
         float bh = 40;

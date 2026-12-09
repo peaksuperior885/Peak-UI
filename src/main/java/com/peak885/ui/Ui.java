@@ -131,6 +131,7 @@ public final class Ui implements AutoCloseable {
     private final Drag drag;
     private final Menus menus;
     private final Panels panels;
+    private final Svg svg;
     private final EnumMap<Font, TextRenderer> fonts = new EnumMap<>(Font.class);
     private final List<BoxCmd> boxCmds = new ArrayList<>();
     private final List<TextCmd> textCmds = new ArrayList<>();
@@ -196,6 +197,7 @@ public final class Ui implements AutoCloseable {
         this.drag = new Drag(this);
         this.menus = new Menus(this);
         this.panels = new Panels(this);
+        this.svg = new Svg(this);
     }
     public void beginFrame(int fbWidth, int fbHeight, float mx, float my, double now) {
         double delta = lastTime < 0 ? 0 : now - lastTime;
@@ -483,6 +485,8 @@ public final class Ui implements AutoCloseable {
         public boolean changed;
         public float indicatorX;
         public float indicatorW;
+        /** Index closed via a closable tab's "x", from {@link #scrollableTabs}; -1 otherwise. */
+        public int closedIndex = -1;
     }
 
     public TabsResult tabs(String id, float x, float y, float width, float height,
@@ -510,6 +514,21 @@ public final class Ui implements AutoCloseable {
     public TabsResult tabsAuto(String id, float x, float y, float maxWidth, float height,
                                String[] labels, int selected) {
         return navigation.tabsAuto(id, x, y, maxWidth, height, labels, selected);
+    }
+
+    /**
+     * Label-sized tabs that scroll horizontally (drag / wheel / scrollbar) once they overflow
+     * {@code width}, with an optional per-tab close "x" reported via {@link TabsResult#closedIndex}.
+     */
+    public TabsResult scrollableTabs(String id, float x, float y, float width, float height,
+                                     String[] labels, int selected, boolean closable) {
+        return navigation.scrollableTabs(id, x, y, width, height, labels, selected, closable);
+    }
+
+    /** A vertical tab rail (fixed-width column, one row per label). */
+    public TabsResult verticalTabs(String id, float x, float y, float width, float rowHeight,
+                                   String[] labels, int selected) {
+        return navigation.verticalTabs(id, x, y, width, rowHeight, labels, selected);
     }
 
     public static final class TextFieldResult {
@@ -808,6 +827,51 @@ public final class Ui implements AutoCloseable {
         return panels.panelTitleBar(id, x, y, w, h, title, closable);
     }
 
+    // ---- SVG (backed by SVG Salamander; see com.peak885.ui.components.Svg) ----
+
+    /** Loads an SVG from the classpath (e.g. a resource bundled in your jar) under {@code id}. */
+    public void loadSvg(String id, String classpathResourcePath) {
+        svg.loadFromClasspath(id, classpathResourcePath);
+    }
+
+    /** Loads an SVG from a file on disk under {@code id}. */
+    public void loadSvgFile(String id, java.io.File file) {
+        svg.loadFromFile(id, file);
+    }
+
+    /** Loads an SVG from a URL under {@code id}. */
+    public void loadSvgUrl(String id, java.net.URL url) {
+        svg.loadFromUrl(id, url);
+    }
+
+    public boolean isSvgLoaded(String id) {
+        return svg.isLoaded(id);
+    }
+
+    /** Intrinsic width/height ratio of the loaded SVG (1 if unknown). */
+    public float svgAspectRatio(String id) {
+        return svg.aspectRatio(id);
+    }
+
+    /** Draws a previously loaded SVG untinted (its own fill/stroke colors), no corner clip. */
+    public void svg(String id, float x, float y, float w, float h) {
+        svg.draw(id, x, y, w, h);
+    }
+
+    /**
+     * Draws a previously loaded SVG. {@code tint} multiplies the rasterized pixels (pass white
+     * for a pass-through, or a theme color to tint a monochrome icon); {@code cornerRadius}
+     * rounds + clips the drawn rect (0 = no clip).
+     */
+    public void svg(String id, float x, float y, float w, float h, Rgba tint, float cornerRadius) {
+        svg.draw(id, x, y, w, h, tint, cornerRadius);
+    }
+
+    /** Frees the GL texture and forgets the loaded document for this id. */
+    public void unloadSvg(String id) {
+        svg.unload(id);
+    }
+
     public void flush() {
         // Query and save the host application's currently active VAO
         int previousVao = glGetInteger(0x85B5); // 0x85B5 is GL_VERTEX_ARRAY_BINDING
@@ -871,6 +935,7 @@ public final class Ui implements AutoCloseable {
             for (TextRenderer tr : fonts.values()) {
                 tr.destroy();
             }
+            svg.dispose();
         }
     }
 }

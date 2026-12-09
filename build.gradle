@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.peak885'
-version = project.findProperty('version') ?: '0.1.5'
+version = project.findProperty('version') ?: '0.1.6'
 
 repositories {
     mavenCentral()
@@ -23,6 +23,8 @@ def lwjglVersion = project.findProperty('lwjglVersion') ?: '3.3.4'
 def jomlVersion = project.findProperty('jomlVersion') ?: '1.10.8'
 
 dependencies {
+    api "io.github.blackears:svg-salamander:${svgVersion}"
+
     api "org.joml:joml:${jomlVersion}"
 
     api "org.lwjgl:lwjgl:${lwjglVersion}"
