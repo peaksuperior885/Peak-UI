@@ -55,12 +55,12 @@ public interface Easing {
         };
     }
 
-    private static float bezierSample(float s, float a, float b) {
+    static float bezierSample(float s, float a, float b) {
         float u = 1f - s;
         return 3f * u * u * s * a + 3f * u * s * s * b + s * s * s;
     }
 
-    private static float bezierSampleDerivative(float s, float a, float b) {
+    static float bezierSampleDerivative(float s, float a, float b) {
         float u = 1f - s;
         return 3f * u * u * a + 6f * u * s * (b - a) + 3f * s * s * (1f - b);
     }

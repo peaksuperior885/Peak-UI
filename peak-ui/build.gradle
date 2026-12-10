@@ -1,0 +1,33 @@
+plugins {
+    id 'java-library'
+    id 'maven-publish'
+}
+
+def lwjglVersion = project.findProperty('lwjglVersion') ?: '3.3.4'
+def jomlVersion = project.findProperty('jomlVersion') ?: '1.10.8'
+def svgVersion = project.findProperty('svgVersion') ?: '1.1.4'
+
+dependencies {
+    api "com.formdev:svgSalamander:${svgVersion}"
+    api "org.joml:joml:${jomlVersion}"
+
+    api "org.lwjgl:lwjgl:${lwjglVersion}"
+    api "org.lwjgl:lwjgl-opengl:${lwjglVersion}"
+
+    compileOnly "org.lwjgl:lwjgl-glfw:${lwjglVersion}"
+}
+
+publishing {
+    publications {
+        plugin(MavenPublication) {
+            from components.java
+            artifactId = 'peak-ui'
+        }
+    }
+    repositories {
+        maven {
+            name = "GitHub"
+            url = layout.projectDirectory.dir("../peaks_maven")
+        }
+    }
+}

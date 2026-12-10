@@ -2,46 +2,81 @@
 
 A small **immediate-mode UI** toolkit for [LWJGL](https://www.lwjgl.org/) (OpenGL 2.1 / GLSL 1.20 and newer, including core profiles).
 
-Extracted from a Compose Multiplatform–inspired experiment: rounded boxes with SDF + material ripples, FreeType text (including color emoji), scissor clipping, hover/press interaction, and layered drawing — without pulling in a full retained UI framework.
+Extracted from a Compose Multiplatform–inspired experiment: rounded boxes with SDF + material ripples, AWT-backed text atlases, scissor clipping, hover/press interaction, and layered drawing — without pulling in a full retained UI framework.
 
-You keep ownership of the GLFW window and the game/render loop. Peak UI only draws and reports interaction.
+You keep ownership of the window and the game/render loop. Peak UI only draws and reports interaction.
 
 ## Features
 
 - **Immediate-mode API** — record boxes & text each frame, then `flush()`
 - **Rounded rectangles** with anti-aliased SDF corners and Material-style press ripples
-- **Text** via FreeType atlas (ASCII + on-demand glyphs, color emoji from Segoe UI Emoji)
+- **Text** via an AWT glyph atlas (embedded Roboto; optional custom TTF path)
 - **Hit-testing / interaction** — hover, press, click keyed by string ids
 - **Animation helpers** — exponential easing keyed by id (`Ui.anim`)
 - **Custom animations** — `Tween`, `Spring`, `Easing`, `AnimationDriver` for user-coded motion
 - **Compose-style components** — buttons, cards, glass, chips, tabs, text/search fields, switch, checkbox, slider, progress, segmented, FAB, list items, badge, tooltip
+- **SVG icons** (via svgSalamander) with optional tint and rounded clip
 - **Scissor clipping** stack
 - **Layers** for draw order
 - **Material 3 dark theme** colors included (`Theme`) — optional
 
 ## Requirements
 
-- Java 17+
-- LWJGL 3.3.x with modules: `lwjgl`, `lwjgl-opengl`, `lwjgl-freetype`
+- **Java 8+** (bytecode target 8; builds fine on newer JDKs)
 - An existing OpenGL context. Works with **OpenGL 2.1 (GLSL 1.20)** and higher, including core profiles (3.2+ / GLSL 1.50 / 3.30).  
   The library automatically selects the highest supported GLSL version and uses VAOs when available. No fixed-function pipeline is required.
+- Either **LWJGL 3** or **LWJGL 2** (see [Modules](#modules))
 
-## Dependency
+## Modules
 
-```gradle
-implementation 'com.peak885:peak-ui:0.1.6'
+| Module | Artifact | Window / GL binding |
+|---|---|---|
+| `peak-ui` | `com.peak885:peak-ui` | **LWJGL 3** (`org.lwjgl:lwjgl` + `lwjgl-opengl`) |
+| `peak-ui-lwjgl2` | `com.peak885:peak-ui-lwjgl2` | **LWJGL 2** (`org.lwjgl.lwjgl:lwjgl` 2.9.x) |
 
-// You must also pull LWJGL natives for your platform, e.g.:
-def lwjglNatives = "natives-windows" // or natives-linux, natives-macos, …
-runtimeOnly "org.lwjgl:lwjgl:$lwjglVersion:$lwjglNatives"
-runtimeOnly "org.lwjgl:lwjgl-opengl:$lwjglVersion:$lwjglNatives"
-```
-
-Or copy the `src/` tree into your project.
+Both modules expose the same `com.peak885.ui.*` API. Pick the one that matches your windowing stack.
 
 Versions (project, LWJGL, JOML, …) live in `gradle.properties` so they are not hardcoded in multiple places.
 
-## Quick embed
+### LWJGL 3 dependency
+
+```gradle
+implementation 'com.peak885:peak-ui:0.1.7'
+
+// You must also pull LWJGL natives for your platform, e.g.:
+def lwjglVersion = '3.3.4'
+def lwjglNatives = 'natives-windows' // or natives-linux, natives-macos, …
+runtimeOnly "org.lwjgl:lwjgl:$lwjglVersion:$lwjglNatives"
+runtimeOnly "org.lwjgl:lwjgl-opengl:$lwjglVersion:$lwjglNatives"
+// If you create the window with GLFW:
+runtimeOnly "org.lwjgl:lwjgl-glfw:$lwjglVersion:$lwjglNatives"
+```
+
+### LWJGL 2 dependency
+
+```gradle
+implementation 'com.peak885:peak-ui-lwjgl2:0.1.7'
+
+// Natives (pick your OS)
+runtimeOnly 'org.lwjgl.lwjgl:lwjgl-platform:2.9.3:natives-windows'
+// runtimeOnly 'org.lwjgl.lwjgl:lwjgl-platform:2.9.3:natives-linux'
+// runtimeOnly 'org.lwjgl.lwjgl:lwjgl-platform:2.9.3:natives-osx'
+```
+
+Or copy the appropriate module’s `src/` tree into your project.
+
+### Examples
+
+```bash
+# LWJGL 2 (Display + Mouse + Keyboard)
+./gradlew :examples-lwjgl2:run
+```
+
+Source: `examples/MinimalEmbedLwjgl2.java`
+
+A richer LWJGL 3 / GLFW sample lives at `examples/MinimalEmbed.java` (wire it into your own run configuration with LWJGL 3 natives).
+
+## Quick embed (LWJGL 3 / GLFW)
 
 ```java
 // Once, after GL.createCapabilities():
@@ -97,6 +132,39 @@ glfwSetKeyCallback(window, (w, key, sc, action, mods) -> {
 
 Mouse position must be in **framebuffer pixels** (scale by `fbSize / windowSize` on HiDPI).
 
+### Input wiring (LWJGL 2)
+
+See `MinimalEmbedLwjgl2` for a full loop. Essentials:
+
+```java
+// Mouse Y is bottom-left in LWJGL 2 — convert to top-left for Peak UI
+float mouseX = Mouse.getX();
+float mouseY = Display.getHeight() - 1 - Mouse.getY();
+
+while (Mouse.next()) {
+    if (Mouse.getEventButton() == 0) {
+        if (Mouse.getEventButtonState()) {
+            ui.mouseDown = true;
+            ui.mousePressed = true;
+        } else {
+            ui.mouseDown = false;
+            ui.mouseReleased = true;
+        }
+    }
+}
+int wheel = Mouse.getDWheel();
+if (wheel != 0) ui.scrollY += wheel > 0 ? 1f : -1f;
+
+while (Keyboard.next()) {
+    if (Keyboard.getEventKeyState()) {
+        char ch = Keyboard.getEventCharacter();
+        if (ch >= 32 && ch < 127) ui.typed.append(ch);
+        if (Keyboard.getEventKey() == Keyboard.KEY_BACK) ui.backspaces++;
+        if (Keyboard.getEventKey() == Keyboard.KEY_ESCAPE) ui.escapePressed = true;
+    }
+}
+```
+
 ## Core API surface
 
 | Class / method | Role |
@@ -108,7 +176,7 @@ Mouse position must be in **framebuffer pixels** (scale by `fbSize / windowSize`
 | `Ui.interact / hit / pushClip / popClip / setLayer / anim` | Interaction & layout helpers |
 | `Ui.filledButton / tonalButton / outlinedButton / textButton` | Buttons |
 | `Ui.card / outlinedCard / glass / glassSurface / chip / divider` | Surfaces |
-| `Ui.tabs / tabsAuto` | Tab row (equal-width or label-sized) with animated indicator |
+| `Ui.tabs / tabsAuto / scrollableTabs / verticalTabs` | Tab rows and rails |
 | `Ui.textField / searchField` | Editable text / search (focus, caret, clear) |
 | `Ui.toggle / checkbox / slider / segmented` | Switch, checkbox, slider, segmented control |
 | `Ui.dropdown` | Exposed dropdown field with anchored options menu |
@@ -120,12 +188,12 @@ Mouse position must be in **framebuffer pixels** (scale by `fbSize / windowSize`
 | `Box` | Mutable rounded rect + ripple state |
 | `Rgba` | Immutable 0..1 color (`hex`, `mix`, `alpha`) |
 | `Theme` | Material 3 dark palette |
-| `BoxRenderer` / `TextRenderer` | Low-level draw (used internally; also available via DrawContext) |
+| `BoxRenderer` / `TextRenderer` / `ImageRenderer` | Low-level draw (used internally; also available via DrawContext) |
 | `animation.Easing` | Functional curves + CSS/Material presets (`cubicBezier`, …) |
 | `animation.Tween` | Duration-based from→to animation |
 | `animation.Spring` | Physics spring toward a target |
 | `animation.Animation` | Interface for custom drivers |
-| `animation.AnimationDriver` | Id-keyed registry; call `update(ui.dt)` each frame |
+| `animation.AnimationDriver` | Id-keyed registry; call `update(dt)` each frame |
 
 ### Custom components & renderers (no library fork)
 
@@ -213,7 +281,7 @@ Implement `Animation` yourself for one-off curves, or pass a lambda `Easing`.
 
 ### Text fields & search
 
-Feed keyboard input through `ui.typed` / `ui.backspaces` (see GLFW wiring above). Keep the string in your state:
+Feed keyboard input through `ui.typed` / `ui.backspaces` (see input wiring above). Keep the string in your state:
 
 ```java
 String query = "";
@@ -254,10 +322,20 @@ The menu opens below its field (or above when it would run off the bottom), clos
 
 Origin is **top-left**, Y increases **downward**, units are **framebuffer pixels**. Same convention as most 2D UI toolkits.
 
+## Build
+
+```bash
+./gradlew :peak-ui:build
+./gradlew :peak-ui-lwjgl2:build
+./gradlew :examples-lwjgl2:run
+```
+
+Java toolchain is not required: the build sets `sourceCompatibility` / `targetCompatibility` / `options.release` to **8**.
+
 ## Licensing
 
 Peak UI's original source code is licensed under **PGCL-1.0**. See the [`LICENSE`](LICENSE.txt) file for details.
 
-Peak UI also includes the Roboto 3 font family, which is distributed under the **SIL Open Font License 1.1 (OFL)**.
+Peak UI also includes the Roboto font, which is distributed under the **SIL Open Font License 1.1 (OFL)**.
 
 For third-party licensing details, copyright information, and license links, see [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md). The original font license is also included in [`OFL.txt`](OFL.txt).

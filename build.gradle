@@ -1,52 +1,22 @@
-plugins {
-    id 'java-library'
-    id 'maven-publish'
-}
+allprojects {
+    group = 'com.peak885'
+    version = project.findProperty('version') ?: '0.1.7'
 
-group = 'com.peak885'
-version = project.findProperty('version') ?: '0.1.6'
-
-repositories {
-    mavenCentral()
-}
-
-java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(
-                Integer.parseInt(project.findProperty('javaVersion') ?: '17')
-        )
-    }
-    withSourcesJar()
-}
-
-def lwjglVersion = project.findProperty('lwjglVersion') ?: '3.3.4'
-def jomlVersion = project.findProperty('jomlVersion') ?: '1.10.8'
-
-dependencies {
-    api "io.github.blackears:svg-salamander:${svgVersion}"
-
-    api "org.joml:joml:${jomlVersion}"
-
-    api "org.lwjgl:lwjgl:${lwjglVersion}"
-    api "org.lwjgl:lwjgl-opengl:${lwjglVersion}"
-
-    compileOnly "org.lwjgl:lwjgl-glfw:${lwjglVersion}"
-}
-
-tasks.withType(JavaCompile).configureEach {
-    options.encoding = 'UTF-8'
-}
-
-publishing {
-    publications {
-        plugin(MavenPublication) {
-            from components.java
-        }
-    }
     repositories {
-        maven {
-            name = "GitHub"
-            url = layout.projectDirectory.dir("peaks_maven")
-        }
+        mavenCentral()
+    }
+}
+
+subprojects {
+    apply plugin: 'java-library'
+
+    java {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+        options.release = 8
     }
 }

@@ -1,1 +1,4 @@
-rootProject.name = 'peak-ui'
+rootProject.name = 'peak-ui-parent'
+
+include 'peak-ui'
+include 'peak-ui-lwjgl2'

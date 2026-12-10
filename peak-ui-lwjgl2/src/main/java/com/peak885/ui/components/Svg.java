@@ -80,7 +80,7 @@ public final class Svg {
     }
 
     private void load(String id, InputStream in) throws IOException {
-        URI svgUri = universe.loadSVG(in, "unique-svg-name");
+        URI svgUri = universe.loadSVG(in, id);
         SVGDiagram diagram = universe.getDiagram(svgUri);
         if (diagram == null) {
             throw new IllegalStateException("Could not parse SVG for id '" + id + "'");
